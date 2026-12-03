@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>二元合金相图计算系统 · 正规溶液模型</title>
+<style>
+  :root{
+    --ink:#1e293b; --muted:#64748b; --line:#cbd5e1;
+    --L:#3b82f6; --A:#ef4444; --B:#f97316; --tie:#16a34a;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:#f8fafc}
+  header{padding:10px 18px;background:#0f172a;color:#e2e8f0}
+  header h1{font-size:16px;margin:0;font-weight:600}
+  header span{color:#94a3b8;font-size:12px;margin-left:10px}
+  .layout{display:flex;gap:14px;padding:14px 18px;align-items:flex-start;flex-wrap:wrap}
+  .panel{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+  .controls{width:270px;flex:none}
+  .controls h3{margin:2px 0 8px;font-size:13px;color:var(--muted);font-weight:600}
+  .presets button{display:block;width:100%;margin:4px 0;padding:7px 10px;text-align:left;
+    border:1px solid var(--line);border-radius:6px;background:#fff;cursor:pointer;font-size:13px}
+  .presets button:hover{background:#eff6ff;border-color:#93c5fd}
+  .presets button.active{background:#dbeafe;border-color:var(--L);font-weight:600}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;margin-top:8px}
+  .grid2 label{font-size:12px;color:var(--muted);display:block}
+  .grid2 input{width:100%;padding:4px 6px;border:1px solid var(--line);border-radius:5px;font-size:13px}
+  #readout{margin-top:12px;padding:10px;background:#f1f5f9;border-radius:6px;font-size:13px;min-height:64px}
+  #readout b{font-size:14px}
+  .hint{font-size:12px;color:var(--muted);margin-top:10px}
+  main{flex:1;min-width:560px;display:flex;flex-direction:column;gap:14px}
+  .chart-title{font-size:13px;font-weight:600;margin-bottom:6px}
+  .chart-title small{color:var(--muted);font-weight:400;margin-left:8px}
+  canvas{display:block;width:100%}
+  #diagram{cursor:crosshair;touch-action:none}
+  .legend{font-size:12px;color:var(--muted);margin-top:6px}
+  .sw{display:inline-block;width:11px;height:11px;border-radius:2px;margin:0 4px -1px 10px;border:1px solid #94a3b8}
+  footer{padding:8px 18px 20px;color:var(--muted);font-size:12px}
+  code{background:#e2e8f0;padding:1px 5px;border-radius:4px}
+</style>
+</head>
+<body>
+<header><h1>二元合金相图计算系统<span>正规溶液模型 · 公切线法 · 杠杆定律</span></h1></header>
+
+<div class="layout">
+  <aside class="panel controls">
+    <h3>典型体系</h3>
+    <div class="presets">
+      <button data-p="iso">匀晶型（完全互溶，Ω=0）</button>
+      <button data-p="eut">共晶型（Ω<sub>固</sub> 大正值）</button>
+      <button data-p="gap">固相混溶间隙（匀晶+溶解度穹顶）</button>
+    </div>
+    <h3 style="margin-top:14px">热力学参数</h3>
+    <div class="grid2">
+      <label>熔点 T<sub>m,A</sub> (K)<input id="tmA" type="number" step="10"></label>
+      <label>熔点 T<sub>m,B</sub> (K)<input id="tmB" type="number" step="10"></label>
+      <label>熔化熵 ΔS<sub>f,A</sub> (J/mol·K)<input id="dsA" type="number" step="0.5"></label>
+      <label>熔化熵 ΔS<sub>f,B</sub> (J/mol·K)<input id="dsB" type="number" step="0.5"></label>
+      <label>Ω<sub>液</sub> (J/mol)<input id="wL" type="number" step="500"></label>
+      <label>Ω<sub>固</sub> (J/mol)<input id="wS" type="number" step="500"></label>
+    </div>
+    <div id="readout">加载中…</div>
+    <div class="hint">在相图上<b>拖动竖线</b>改变合金成分 x<sub>B</sub>，<b>拖动横线</b>改变温度；点击空白处同时定位。绿色为当前温度下的公切线/杠杆。</div>
+  </aside>
+
+  <main>
+    <div class="panel">
+      <div class="chart-title">相图 T–x<sub>B</sub><small>竖线=当前成分，横线=当前温度，红点=共晶点</small></div>
+      <canvas id="diagram" width="760" height="520"></canvas>
+      <div class="legend">
+        <span class="sw" style="background:#dbeafe"></span>液相 L
+        <span class="sw" style="background:#fee2e2"></span>固溶体
+        <span class="sw" style="background:#fff"></span>两相区 L+固
+        <span class="sw" style="background:#e9d5ff"></span>混溶间隙 α+β
+      </div>
+    </div>
+    <div class="panel">
+      <div class="chart-title">吉布斯自由能曲线与公切线（当前温度）<small>蓝=液相 G<sup>L</sup>，红=固相 G<sup>S</sup>，绿虚线=公切线</small></div>
+      <canvas id="curves" width="760" height="300"></canvas>
+    </div>
+    <div class="panel">
+      <div class="chart-title">冷却过程相分数（杠杆定律，当前成分）<small>随温度降低各相摩尔分数的变化</small></div>
+      <canvas id="fractions" width="760" height="220"></canvas>
+      <div class="legend">
+        <span class="sw" style="background:#3b82f6"></span>L
+        <span class="sw" style="background:#ef4444"></span>α / 固溶体
+        <span class="sw" style="background:#f97316"></span>β
+      </div>
+    </div>
+  </main>
+</div>
+
+<footer>
+  模型：<code>G<sup>φ</sup>(x,T) = (1−x)G<sub>A</sub><sup>φ</sup> + xG<sub>B</sub><sup>φ</sup> + RT[x·lnx+(1−x)ln(1−x)] + Ω<sup>φ</sup>x(1−x)</code>，
+  其中 <code>G<sub>i</sub><sup>L</sup> − G<sub>i</sub><sup>S</sup> = ΔS<sub>f,i</sub>·(T<sub>m,i</sub>−T)</code>。
+  两相平衡由 G–x 曲线的下凸包（公切线）确定；共晶点为两条液相线的交点；相分数按杠杆定律 f₁=(x₂−x₀)/(x₂−x₁) 计算。
+</footer>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+
+const PRESETS = {
+  iso: {tmA:1100, tmB:1500, dsA:10, dsB:10, wL:0,     wS:0},
+  eut: {tmA:600,  tmB:505,  dsA:10, dsB:10, wL:0,     wS:28000},
+  gap: {tmA:1300, tmB:1700, dsA:10, dsB:10, wL:0,     wS:16000}
+};
+
+const state = {
+  params: Object.assign({}, PRESETS.eut),
+  preset: 'eut',
+  diagram: null,
+  curves: null,
+  x0: 0.5, T0: 500
+};
+
+let fetchSeq = 0;
+
+/* ---------- 数据 ---------- */
+
+function query(){
+  return Object.entries(state.params).map(([k,v])=>k+'='+v).join('&');
+}
+
+async function loadDiagram(){
+  const seq = ++fetchSeq;
+  const r = await fetch('/api/diagram?'+query());
+  const d = await r.json();
+  if(seq !== fetchSeq) return;
+  state.diagram = d;
+  state.T0 = Math.round((d.tmax + d.tmin) / 2);
+  state.x0 = d.eutectic ? d.eutectic.xE : 0.4;
+  await loadCurves();
+  refresh();
+}
+
+async function loadCurves(){
+  const r = await fetch('/api/curves?'+query()+'&t='+state.T0.toFixed(1));
+  state.curves = await r.json();
+  drawCurves();
+}
+
+let curveTimer = null;
+function scheduleCurves(){
+  clearTimeout(curveTimer);
+  curveTimer = setTimeout(loadCurves, 120);
+}
+
+/* ---------- 杠杆定律（前端由相区数据直接计算） ---------- */
+
+function nearestRow(T){
+  const rows = state.diagram.rows;
+  let best = rows[0], bd = 1e18;
+  for(const r of rows){ const d = Math.abs(r.t - T); if(d < bd){ bd = d; best = r; } }
+  return best;
+}
+
+// 两相区中端点相的名称/图例键
+function tieEnds(s){
+  const p1=s[1], p2=s[2], x1=s[3], x2=s[4];
+  if(p1==='S' && p2==='S') return [{n:'α',k:'A'},{n:'β',k:'B'},'α + β（混溶间隙）'];
+  if(p1==='L' && p2==='L') return [{n:'L₁',k:'L'},{n:'L₂',k:'B'},'L₁ + L₂（液相混溶间隙）'];
+  const xL = p1==='L'?x1:x2, xS = p1==='S'?x1:x2;
+  const sName = xS < xL ? 'α' : 'β', sKey = xS < xL ? 'A' : 'B';
+  const ends = p1==='L' ? [{n:'L',k:'L'},{n:sName,k:sKey}] : [{n:sName,k:sKey},{n:'L',k:'L'}];
+  return [ends, 'L + ' + sName];
+}
+
+// 返回 {label, fracs:{L,A,B}, seg}
+function phasesAt(x0, T){
+  const row = nearestRow(T);
+  for(const s of row.segs){
+    if(x0 < s[3]-1e-9 || x0 > s[4]+1e-9) continue;
+    if(s[0]===1){
+      return s[1]==='L'
+        ? {label:'液相 L（单相）', fracs:{L:1,A:0,B:0}, seg:s}
+        : {label:'固溶体（单相）', fracs:{L:0,A:1,B:0}, seg:s};
+    }
+    const f1=(s[4]-x0)/(s[4]-s[3]), f2=1-f1;
+    const [ends,label]=tieEnds(s);
+    const fracs={L:0,A:0,B:0};
+    fracs[ends[0].k]+=f1; fracs[ends[1].k]+=f2;
+    return {label, fracs, seg:s, ends, f:[f1,f2]};
+  }
+  return {label:'—', fracs:{L:0,A:0,B:0}, seg:null};
+}
+
+/* ---------- 相图 ---------- */
+
+const M = {l:56, r:16, t:16, b:40};
+
+function segFill(s){
+  if(s[0]===1) return s[1]==='L' ? '#dbeafe' : '#fee2e2';
+  if(s[1]==='S'&&s[2]==='S') return '#e9d5ff';
+  if(s[1]==='L'&&s[2]==='L') return '#c7d2fe';
+  return '#ffffff';
+}
+
+function diagGeom(){
+  const c=$('diagram');
+  return {c, W:c.width, H:c.height,
+    pw:c.width-M.l-M.r, ph:c.height-M.t-M.b};
+}
+function xp(g,x){ return M.l + x*g.pw; }
+function yp(g,T){ const D=state.diagram; return M.t + (D.tmax-T)/(D.tmax-D.tmin)*g.ph; }
+function invX(g,px){ return (px-M.l)/g.pw; }
+function invT(g,py){ const D=state.diagram; return D.tmax - (py-M.t)/g.ph*(D.tmax-D.tmin); }
+
+function drawDiagram(){
+  const g=diagGeom(), ctx=g.c.getContext('2d'), D=state.diagram;
+  ctx.clearRect(0,0,g.W,g.H);
+  if(!D) return;
+  const rows=D.rows, rowH=g.ph/(rows.length-1);
+
+  // 相区填充（扫描线）
+  for(const r of rows){
+    const y=yp(g,r.t);
+    for(const s of r.segs){
+      ctx.fillStyle=segFill(s);
+      ctx.fillRect(xp(g,s[3]), y-rowH/2, Math.max(0.6,xp(g,s[4])-xp(g,s[3])), rowH+0.7);
+    }
+  }
+  // 相界线（边界点）
+  ctx.fillStyle='#475569';
+  for(const r of rows){
+    const y=yp(g,r.t);
+    for(const s of r.segs){
+      ctx.fillRect(xp(g,s[3])-0.8, y-0.8, 1.7, 1.7);
+      ctx.fillRect(xp(g,s[4])-0.8, y-0.8, 1.7, 1.7);
+    }
+  }
+  // 共晶点与共晶等温线
+  if(D.eutectic){
+    const e=D.eutectic, y=yp(g,e.t);
+    ctx.strokeStyle='#dc2626'; ctx.setLineDash([5,4]); ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(xp(g,0),y); ctx.lineTo(xp(g,1),y); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle='#dc2626';
+    ctx.beginPath(); ctx.arc(xp(g,e.xE),y,4.5,0,7); ctx.fill();
+    ctx.font='12px sans-serif';
+    ctx.fillText(`共晶 E：xB≈${e.xE.toFixed(2)}，T≈${e.t.toFixed(0)} K`, xp(g,Math.min(e.xE+0.03,0.55)), y-8);
+  }
+  // 坐标轴
+  ctx.strokeStyle='#334155'; ctx.lineWidth=1;
+  ctx.strokeRect(M.l, M.t, g.pw, g.ph);
+  ctx.fillStyle='#334155'; ctx.font='12px sans-serif'; ctx.textAlign='center';
+  for(let i=0;i<=5;i++){
+    const x=i/5, px=xp(g,x);
+    ctx.fillText(x.toFixed(1), px, M.t+g.ph+16);
+    ctx.beginPath(); ctx.moveTo(px,M.t+g.ph); ctx.lineTo(px,M.t+g.ph+4); ctx.stroke();
+  }
+  ctx.fillText('xB →', M.l+g.pw/2, M.t+g.ph+32);
+  ctx.textAlign='right';
+  const step=100;
+  for(let T=Math.ceil(D.tmin/step)*step; T<D.tmax; T+=step){
+    const py=yp(g,T);
+    ctx.fillText(T.toFixed(0), M.l-6, py+4);
+    ctx.beginPath(); ctx.moveTo(M.l-4,py); ctx.lineTo(M.l,py); ctx.stroke();
+  }
+  ctx.save(); ctx.translate(14, M.t+g.ph/2); ctx.rotate(-Math.PI/2);
+  ctx.textAlign='center'; ctx.fillText('T (K)', 0, 0); ctx.restore();
+  ctx.textAlign='left';
+
+  // 当前温度下的杠杆（两相区内画绿色连接线）
+  const info=phasesAt(state.x0, state.T0);
+  if(info.seg && info.seg[0]===2){
+    const y=yp(g,state.T0);
+    ctx.strokeStyle='#16a34a'; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.moveTo(xp(g,info.seg[3]),y); ctx.lineTo(xp(g,info.seg[4]),y); ctx.stroke();
+    ctx.fillStyle='#16a34a';
+    for(const xx of [info.seg[3],info.seg[4]]){
+      ctx.beginPath(); ctx.arc(xp(g,xx),y,3.5,0,7); ctx.fill();
+    }
+  }
+  // 可拖动成分线 / 温度线
+  const xx=xp(g,state.x0), yy=yp(g,state.T0);
+  ctx.strokeStyle='#7c3aed'; ctx.lineWidth=1.6;
+  ctx.beginPath(); ctx.moveTo(xx,M.t); ctx.lineTo(xx,M.t+g.ph); ctx.stroke();
+  ctx.strokeStyle='#0891b2';
+  ctx.beginPath(); ctx.moveTo(M.l,yy); ctx.lineTo(M.l+g.pw,yy); ctx.stroke();
+  ctx.fillStyle='#7c3aed';
+  ctx.beginPath(); ctx.moveTo(xx-6,M.t); ctx.lineTo(xx+6,M.t); ctx.lineTo(xx,M.t+9); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#0891b2';
+  ctx.beginPath(); ctx.moveTo(M.l+g.pw,yy-6); ctx.lineTo(M.l+g.pw,yy+6); ctx.lineTo(M.l+g.pw-9,yy); ctx.closePath(); ctx.fill();
+
+  updateReadout(info);
+}
+
+function updateReadout(info){
+  info = info || phasesAt(state.x0, state.T0);
+  let html = `<b>x<sub>B</sub> = ${state.x0.toFixed(3)}，T = ${state.T0.toFixed(0)} K</b><br>相区：${info.label}`;
+  if(info.seg && info.seg[0]===2 && info.ends){
+    const pct = info.f.map(v=>(v*100).toFixed(1)+'%');
+    html += `<br>杠杆定律：${info.ends[0].n} ${pct[0]} ／ ${info.ends[1].n} ${pct[1]}`;
+    html += `<br><span style="color:#64748b">平衡成分 ${info.seg[3].toFixed(3)} — ${info.seg[4].toFixed(3)}</span>`;
+  }
+  $('readout').innerHTML = html;
+}
+
+/* ---------- 自由能曲线 ---------- */
+
+function interp(arr, x){
+  const n=arr.length-1, pos=Math.min(Math.max(x,0),1)*n;
+  const i=Math.min(Math.floor(pos), n-1), f=pos-i;
+  return arr[i]*(1-f)+arr[i+1]*f;
+}
+
+function drawCurves(){
+  const c=$('curves'), ctx=c.getContext('2d');
+  ctx.clearRect(0,0,c.width,c.height);
+  const cv=state.curves; if(!cv) return;
+  const m={l:64,r:14,t:12,b:30}, pw=c.width-m.l-m.r, ph=c.height-m.t-m.b;
+  let lo=Infinity, hi=-Infinity;
+  for(const v of cv.gl){ if(v<lo)lo=v; if(v>hi)hi=v; }
+  for(const v of cv.gs){ if(v<lo)lo=v; if(v>hi)hi=v; }
+  const pad=(hi-lo)*0.06; lo-=pad; hi+=pad;
+  const X=x=>m.l+x*pw, Y=g=>m.t+(hi-g)/(hi-lo)*ph;
+
+  ctx.strokeStyle='#334155'; ctx.strokeRect(m.l,m.t,pw,ph);
+  ctx.fillStyle='#334155'; ctx.font='11px sans-serif'; ctx.textAlign='center';
+  for(let i=0;i<=5;i++){ ctx.fillText((i/5).toFixed(1), X(i/5), m.t+ph+14); }
+  ctx.fillText('xB', m.l+pw/2, m.t+ph+26);
+  ctx.textAlign='right';
+  for(let i=0;i<=4;i++){
+    const gv=lo+(hi-lo)*i/4;
+    ctx.fillText((gv/1000).toFixed(1), m.l-5, Y(gv)+4);
+  }
+  ctx.save(); ctx.translate(12,m.t+ph/2); ctx.rotate(-Math.PI/2);
+  ctx.textAlign='center'; ctx.fillText('G (kJ/mol)',0,0); ctx.restore();
+  ctx.textAlign='left';
+
+  // 公切线（两相区）
+  ctx.strokeStyle='#16a34a'; ctx.setLineDash([6,4]); ctx.lineWidth=1.4;
+  for(const s of cv.segs){
+    if(s[0]!==2) continue;
+    const g1=interp(s[1]==='L'?cv.gl:cv.gs, s[3]);
+    const g2=interp(s[2]==='L'?cv.gl:cv.gs, s[4]);
+    const slope=(g2-g1)/(s[4]-s[3]);
+    const xa=Math.max(0,s[3]-0.12), xb=Math.min(1,s[4]+0.12);
+    ctx.beginPath();
+    ctx.moveTo(X(xa), Y(g1+slope*(xa-s[3])));
+    ctx.lineTo(X(xb), Y(g2+slope*(xb-s[4])));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle='#16a34a';
+    ctx.beginPath(); ctx.arc(X(s[3]),Y(g1),3,0,7); ctx.fill();
+    ctx.beginPath(); ctx.arc(X(s[4]),Y(g2),3,0,7); ctx.fill();
+    ctx.setLineDash([6,4]);
+  }
+  ctx.setLineDash([]);
+
+  // G 曲线
+  const draw=(arr,color)=>{
+    ctx.strokeStyle=color; ctx.lineWidth=2; ctx.beginPath();
+    arr.forEach((v,i)=>{ const px=X(cv.x[i]), py=Y(v); i?ctx.lineTo(px,py):ctx.moveTo(px,py); });
+    ctx.stroke();
+  };
+  draw(cv.gl,'#3b82f6');
+  draw(cv.gs,'#ef4444');
+
+  // 当前成分线
+  ctx.strokeStyle='#7c3aed'; ctx.lineWidth=1.4;
+  ctx.beginPath(); ctx.moveTo(X(state.x0),m.t); ctx.lineTo(X(state.x0),m.t+ph); ctx.stroke();
+  ctx.fillStyle='#7c3aed'; ctx.font='12px sans-serif';
+  ctx.fillText(`T = ${cv.t.toFixed(0)} K`, m.l+8, m.t+16);
+}
+
+/* ---------- 相分数-温度曲线 ---------- */
+
+function drawFractions(){
+  const c=$('fractions'), ctx=c.getContext('2d');
+  ctx.clearRect(0,0,c.width,c.height);
+  const D=state.diagram; if(!D) return;
+  const m={l:56,r:14,t:12,b:30}, pw=c.width-m.l-m.r, ph=c.height-m.t-m.b;
+  const X=T=>m.l+(T-D.tmin)/(D.tmax-D.tmin)*pw;
+  const Y=f=>m.t+(1-f)*ph;
+
+  const rows=D.rows.slice().sort((a,b)=>a.t-b.t);
+  const data=rows.map(r=>({t:r.t, f:phasesAt(state.x0, r.t).fracs}));
+
+  // 堆叠面积：底部 α，其上 β，顶部 L
+  const layers=[
+    {key:'A', color:'#ef4444'},
+    {key:'B', color:'#f97316'},
+    {key:'L', color:'#3b82f6'}
+  ];
+  let base=data.map(()=>0);
+  for(const ly of layers){
+    ctx.fillStyle=ly.color+'55'; ctx.strokeStyle=ly.color; ctx.lineWidth=1;
+    ctx.beginPath();
+    data.forEach((d,i)=>{ const px=X(d.t), py=Y(base[i]); i?ctx.lineTo(px,py):ctx.moveTo(px,py); });
+    data.slice().reverse().forEach((d,ri)=>{
+      const i=data.length-1-ri;
+      ctx.lineTo(X(d.t), Y(base[i]+d.f[ly.key]));
+    });
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    base=base.map((b,i)=>b+data[i].f[ly.key]);
+  }
+
+  ctx.strokeStyle='#334155'; ctx.strokeRect(m.l,m.t,pw,ph);
+  ctx.fillStyle='#334155'; ctx.font='11px sans-serif'; ctx.textAlign='center';
+  for(let T=Math.ceil(D.tmin/100)*100; T<D.tmax; T+=100)
+    ctx.fillText(T.toFixed(0), X(T), m.t+ph+14);
+  ctx.fillText('T (K)', m.l+pw/2, m.t+ph+26);
+  ctx.textAlign='right';
+  for(const f of [0,0.5,1]) ctx.fillText(f.toFixed(1), m.l-5, Y(f)+4);
+  ctx.textAlign='left';
+
+  // 当前温度线
+  ctx.strokeStyle='#0891b2'; ctx.lineWidth=1.4;
+  ctx.beginPath(); ctx.moveTo(X(state.T0),m.t); ctx.lineTo(X(state.T0),m.t+ph); ctx.stroke();
+}
+
+/* ---------- 交互 ---------- */
+
+function refresh(){
+  drawDiagram();
+  drawFractions();
+  scheduleCurves();
+}
+
+let drag=null;
+const dc=$('diagram');
+function evtPos(e){
+  const r=dc.getBoundingClientRect();
+  return {px:(e.clientX-r.left)*dc.width/r.width, py:(e.clientY-r.top)*dc.height/r.height};
+}
+dc.addEventListener('pointerdown', e=>{
+  const g=diagGeom(), p=evtPos(e);
+  const x=invX(g,p.px), T=invT(g,p.py);
+  const dT=(state.diagram.tmax-state.diagram.tmin);
+  if(Math.abs(x-state.x0)<0.025) drag='x';
+  else if(Math.abs(T-state.T0)<dT*0.03) drag='t';
+  else { state.x0=Math.min(1,Math.max(0,x)); state.T0=T; drag='both'; }
+  dc.setPointerCapture(e.pointerId);
+  refresh();
+});
+dc.addEventListener('pointermove', e=>{
+  if(!drag) return;
+  const g=diagGeom(), p=evtPos(e);
+  const D=state.diagram;
+  if(drag==='x'||drag==='both') state.x0=Math.min(1,Math.max(0,invX(g,p.px)));
+  if(drag==='t'||drag==='both') state.T0=Math.min(D.tmax,Math.max(D.tmin,invT(g,p.py)));
+  refresh();
+});
+dc.addEventListener('pointerup', ()=>{ drag=null; });
+
+/* ---------- 参数与预设 ---------- */
+
+const FIELDS=['tmA','tmB','dsA','dsB','wL','wS'];
+function syncInputs(){
+  FIELDS.forEach(k=>{ $(k).value=state.params[k]; });
+  document.querySelectorAll('.presets button').forEach(b=>
+    b.classList.toggle('active', b.dataset.p===state.preset));
+}
+let paramTimer=null;
+FIELDS.forEach(k=>{
+  $(k).addEventListener('input', ()=>{
+    state.params[k]=parseFloat($(k).value)||0;
+    state.preset=null; syncInputs();
+    clearTimeout(paramTimer);
+    paramTimer=setTimeout(loadDiagram, 350);
+  });
+});
+document.querySelectorAll('.presets button').forEach(b=>{
+  b.addEventListener('click', ()=>{
+    state.preset=b.dataset.p;
+    Object.assign(state.params, PRESETS[state.preset]);
+    syncInputs();
+    loadDiagram();
+  });
+});
+
+syncInputs();
+loadDiagram();
+</script>
+</body>
+</html>
